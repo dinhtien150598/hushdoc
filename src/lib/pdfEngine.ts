@@ -33,8 +33,15 @@ export async function loadPdfFromBytes(rawBytes: Uint8Array): Promise<LoadedPdf>
 
   const loadingTask = pdfjsLib.getDocument({
     data: workerCopy,
+    // Keep font/JS execution locked down on untrusted PDFs
+    useSystemFonts: false,
   })
   const doc = await loadingTask.promise
+
+  if (doc.numPages > 100) {
+    await loadingTask.destroy().catch(() => {})
+    throw new Error('This PDF has more than 100 pages. For browser stability, please split it into smaller files.')
+  }
 
   let meta: PdfMetaSummary = {
     title: '',

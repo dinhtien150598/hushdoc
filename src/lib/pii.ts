@@ -14,7 +14,7 @@ const REGEX_PATTERNS: Array<{
 }> = [
   {
     category: 'email',
-    regex: /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,
+    regex: /[A-Z0-9._%+-]{1,64}@[A-Z0-9.-]{1,180}\.[A-Z]{2,24}/gi,
   },
   {
     category: 'ssn',
@@ -48,13 +48,15 @@ export function findSensitiveMatches(
   keywords: string[] = [],
 ): PatternMatch[] {
   if (!text) return []
+  // Bound line length to prevent pathological regex CPU spikes on crafted PDFs
+  const boundedText = text.length > 4000 ? text.slice(0, 4000) : text
   const matches: PatternMatch[] = []
 
   for (const entry of REGEX_PATTERNS) {
     if (!rules[entry.category]) continue
     const regex = new RegExp(entry.regex.source, entry.regex.flags)
     let m: RegExpExecArray | null
-    while ((m = regex.exec(text)) !== null) {
+    while ((m = regex.exec(boundedText)) !== null) {
       const value = m[0]
       if (entry.validator && !entry.validator(value)) continue
       matches.push({
@@ -72,7 +74,7 @@ export function findSensitiveMatches(
     if (!keyword) continue
     const regex = new RegExp(escapeRegex(keyword), 'gi')
     let m: RegExpExecArray | null
-    while ((m = regex.exec(text)) !== null) {
+    while ((m = regex.exec(boundedText)) !== null) {
       matches.push({
         category: 'keyword',
         start: m.index,

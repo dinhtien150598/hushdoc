@@ -42,6 +42,8 @@ const TARGET_PRESETS: Array<{ label: string; kb: number | null; hint: string }> 
   { label: '150 KB', kb: 150, hint: 'Ultra light' },
 ]
 
+const MAX_FILE_BYTES = 50 * 1024 * 1024
+
 export default function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [pathname, setPathname] = useState<string>(() => window.location.pathname)
@@ -199,6 +201,10 @@ export default function App() {
   const handleSelectFile = async (file: File) => {
     if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') {
       setError('Please select a PDF file (.pdf).')
+      return
+    }
+    if (file.size > MAX_FILE_BYTES) {
+      setError('This file exceeds the 50 MB local safety limit. Please split it before opening.')
       return
     }
     const buf = await file.arrayBuffer()

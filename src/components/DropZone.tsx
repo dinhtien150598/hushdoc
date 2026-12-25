@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { FileUp, Lock, Scissors, Shrink, Sparkles, ShieldCheck } from 'lucide-react'
 import type { RouteConfig, RoutePath } from '../lib/routes'
-import { ROUTE_CONFIGS } from '../lib/routes'
+import { ROUTE_CONFIGS, withBase } from '../lib/routes'
 
 interface DropZoneProps {
   route: RouteConfig
@@ -31,7 +31,7 @@ export function DropZone({ route, onNavigate, onSelectFile, onLoadDemo, isLoadin
           return (
             <a
               key={item.path}
-              href={item.path}
+              href={withBase(item.path)}
               onClick={(e) => {
                 e.preventDefault()
                 onNavigate(item.path)

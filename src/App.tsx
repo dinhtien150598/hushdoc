@@ -29,7 +29,7 @@ import type {
 import type { LoadedPdf } from './lib/pdfEngine'
 import { createId, formatBytes } from './lib/format'
 import { parseKeywords, rectsOverlap } from './lib/pii'
-import { getRouteConfig, type RoutePath } from './lib/routes'
+import { getRouteConfig, withBase, type RoutePath } from './lib/routes'
 import { DropZone } from './components/DropZone'
 import { PageCanvas } from './components/PageCanvas'
 
@@ -127,11 +127,12 @@ export default function App() {
   )
 
   const navigate = (nextPath: RoutePath) => {
-    if (window.location.pathname !== nextPath) {
-      window.history.pushState({}, '', nextPath)
+    const fullPath = withBase(nextPath)
+    if (window.location.pathname !== fullPath) {
+      window.history.pushState({}, '', fullPath)
     }
-    const nextRoute = getRouteConfig(nextPath)
-    setPathname(nextPath)
+    const nextRoute = getRouteConfig(fullPath)
+    setPathname(fullPath)
     setCustomKB('')
     setTargetKB(nextRoute.defaultTargetKB)
     setStripMetadata(nextRoute.defaultStripMetadata)
@@ -359,7 +360,7 @@ export default function App() {
             onClick={handleReset}
             className="flex items-center gap-2.5 text-left"
           >
-            <img src="/favicon.svg" alt="HushDoc" className="h-8 w-8 rounded-lg shadow-xs" />
+            <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="HushDoc" className="h-8 w-8 rounded-lg shadow-xs" />
             <div className="leading-tight">
               <div className="text-sm font-bold tracking-tight text-slate-950">HushDoc</div>
               <div className="hidden text-[11px] text-slate-500 sm:block">Private Local PDF Toolkit</div>

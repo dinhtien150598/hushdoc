@@ -95,7 +95,28 @@ export const ROUTE_CONFIGS: RouteConfig[] = [
   },
 ]
 
+export function getBasePrefix(): string {
+  const base = import.meta.env.BASE_URL || '/'
+  if (base === '/') return ''
+  return base.replace(/\/+$/, '')
+}
+
+export function withBase(routePath: RoutePath): string {
+  const prefix = getBasePrefix()
+  if (routePath === '/') return prefix ? `${prefix}/` : '/'
+  return `${prefix}${routePath}`
+}
+
+export function stripBase(pathname: string): string {
+  const prefix = getBasePrefix()
+  let clean = pathname
+  if (prefix && (clean === prefix || clean.startsWith(`${prefix}/`))) {
+    clean = clean.slice(prefix.length) || '/'
+  }
+  return clean.replace(/\/+$/, '') || '/'
+}
+
 export function getRouteConfig(pathname: string): RouteConfig {
-  const normalized = pathname.replace(/\/+$/, '') || '/'
+  const normalized = stripBase(pathname)
   return ROUTE_CONFIGS.find((r) => r.path === normalized) ?? ROUTE_CONFIGS[0]
 }

@@ -1,12 +1,13 @@
-const CACHE_NAME = 'hushdoc-shell-v1'
+const CACHE_NAME = 'hushdoc-shell-v2'
+const SCOPE_PATH = new URL('./', self.registration.scope).pathname
 const CORE_ASSETS = [
-  '/',
-  '/index.html',
-  '/favicon.svg',
-  '/manifest.webmanifest',
-  '/redact-pdf-no-upload/',
-  '/compress-pdf-under-500kb/',
-  '/strip-pdf-metadata/',
+  SCOPE_PATH,
+  `${SCOPE_PATH}index.html`,
+  `${SCOPE_PATH}favicon.svg`,
+  `${SCOPE_PATH}manifest.webmanifest`,
+  `${SCOPE_PATH}redact-pdf-no-upload/`,
+  `${SCOPE_PATH}compress-pdf-under-500kb/`,
+  `${SCOPE_PATH}strip-pdf-metadata/`,
 ]
 
 self.addEventListener('install', (event) => {
@@ -46,7 +47,7 @@ self.addEventListener('fetch', (event) => {
           }
           return response
         })
-        .catch(() => caches.match(request).then((cached) => cached || caches.match('/index.html'))),
+        .catch(() => caches.match(request).then((cached) => cached || caches.match(`${SCOPE_PATH}index.html`))),
     )
     return
   }

@@ -11,8 +11,9 @@ createRoot(document.getElementById('root')!).render(
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
+    const swUrl = `${import.meta.env.BASE_URL}sw.js`
     navigator.serviceWorker
-      .register('/sw.js')
+      .register(swUrl, { scope: import.meta.env.BASE_URL })
       .then((registration) => {
         if (registration.active) {
           window.dispatchEvent(new CustomEvent('hushdoc-offline-ready'))

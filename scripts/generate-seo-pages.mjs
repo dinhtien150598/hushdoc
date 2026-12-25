@@ -57,4 +57,7 @@ for (const page of pages) {
   fs.writeFileSync(path.join(targetDir, 'index.html'), html, 'utf8')
 }
 
-console.log(`Generated ${pages.length} static SEO route entry pages in dist/.`)
+// GitHub Pages SPA fallback
+fs.copyFileSync(templatePath, path.join(distDir, '404.html'))
+
+console.log(`Generated ${pages.length} static SEO route entry pages + 404.html fallback in dist/.`)

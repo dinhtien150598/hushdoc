@@ -148,9 +148,44 @@ export function DropZone({ route, onNavigate, onSelectFile, onLoadDemo, isLoadin
           body="Every export is automatically re-scanned locally to verify 0 hidden text characters and 0 personal metadata fields."
         />
       </div>
+
+      {/* Compact SEO FAQ & Privacy Proof */}
+      <section aria-label="Frequently asked questions" className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+        <h2 className="mb-3 text-sm font-bold text-slate-950">Quick FAQ & How to Verify Privacy</h2>
+        <div className="divide-y divide-slate-100">
+          {FAQS.map((faq) => (
+            <details key={faq.q} className="group py-2.5">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-semibold text-slate-800 hover:text-slate-950 sm:text-sm">
+                <span>{faq.q}</span>
+                <span className="shrink-0 text-slate-400 transition group-open:rotate-45">+</span>
+              </summary>
+              <p className="mt-2 text-xs leading-relaxed text-slate-600">{faq.a}</p>
+            </details>
+          ))}
+        </div>
+      </section>
     </div>
   )
 }
+
+const FAQS = [
+  {
+    q: 'How can I verify my PDF is never uploaded?',
+    a: 'Open browser DevTools → Network tab before dropping a file (or switch your device to Airplane Mode once "Offline ready" appears). Zero document bytes leave your browser because HushDoc bundles pdf.js and pdf-lib locally with zero backend.',
+  },
+  {
+    q: 'How is true redaction different from drawing a black box?',
+    a: 'Basic editors place a dark rectangle over selectable text, leaving it easy to highlight, copy, or extract. HushDoc flattens every page into fresh pixels after painting redaction bars, strips metadata, and re-scans the exported PDF to confirm 0 hidden text characters remain.',
+  },
+  {
+    q: 'Why did my tiny vector PDF get bigger on "Sharp" mode?',
+    a: 'Flattening converts vector text into raster images to permanently destroy the hidden text layer. If you need a smaller file for an upload portal, pick a target preset (500 KB, 250 KB, or 150 KB) or turn on Grayscale.',
+  },
+  {
+    q: 'Does HushDoc work on iPhone Safari and Android offline?',
+    a: 'Yes. Tap Share → Add to Home Screen in Safari (or Install in Chrome) after your first visit. All processing runs directly on your device with no account or app store download required.',
+  },
+]
 
 function FeatureCard({ icon, title, body }: { icon: React.ReactNode; title: string; body: string }) {
   return (

@@ -1,9 +1,12 @@
-const CACHE_NAME = 'hushdoc-shell-v2'
+const CACHE_NAME = 'hushdoc-shell-v3'
 const SCOPE_PATH = new URL('./', self.registration.scope).pathname
 const CORE_ASSETS = [
   SCOPE_PATH,
   `${SCOPE_PATH}index.html`,
   `${SCOPE_PATH}favicon.svg`,
+  `${SCOPE_PATH}apple-touch-icon.png`,
+  `${SCOPE_PATH}icon-192.png`,
+  `${SCOPE_PATH}icon-512.png`,
   `${SCOPE_PATH}manifest.webmanifest`,
   `${SCOPE_PATH}redact-pdf-no-upload/`,
   `${SCOPE_PATH}compress-pdf-under-500kb/`,

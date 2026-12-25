@@ -61,6 +61,14 @@ for (const page of pages) {
     /<meta\s+property="og:url"\s+content="[^"]*"\s*\/>/,
     `<meta property="og:url" content="${escapeAttr(canonical)}" />`,
   )
+  html = html.replace(
+    /<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/>/,
+    `<meta name="twitter:title" content="${escapeAttr(page.title)}" />`,
+  )
+  html = html.replace(
+    /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/>/,
+    `<meta name="twitter:description" content="${escapeAttr(page.description)}" />`,
+  )
 
   const targetDir = path.join(distDir, page.slug)
   fs.mkdirSync(targetDir, { recursive: true })

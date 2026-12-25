@@ -9,6 +9,7 @@ if (!fs.existsSync(templatePath)) {
   process.exit(1)
 }
 
+const SITE_ORIGIN = 'https://dinhtien150598.github.io/hushdoc'
 const baseHtml = fs.readFileSync(templatePath, 'utf8')
 
 const pages = [
@@ -37,11 +38,16 @@ function escapeAttr(value) {
 }
 
 for (const page of pages) {
+  const canonical = `${SITE_ORIGIN}/${page.slug}/`
   let html = baseHtml
   html = html.replace(/<title>[\s\S]*?<\/title>/, `<title>${escapeAttr(page.title)}</title>`)
   html = html.replace(
     /<meta\s+name="description"\s+content="[^"]*"\s*\/>/,
     `<meta name="description" content="${escapeAttr(page.description)}" />`,
+  )
+  html = html.replace(
+    /<link\s+rel="canonical"\s+href="[^"]*"\s*\/>/,
+    `<link rel="canonical" href="${escapeAttr(canonical)}" />`,
   )
   html = html.replace(
     /<meta\s+property="og:title"\s+content="[^"]*"\s*\/>/,
@@ -50,6 +56,10 @@ for (const page of pages) {
   html = html.replace(
     /<meta\s+property="og:description"\s+content="[^"]*"\s*\/>/,
     `<meta property="og:description" content="${escapeAttr(page.description)}" />`,
+  )
+  html = html.replace(
+    /<meta\s+property="og:url"\s+content="[^"]*"\s*\/>/,
+    `<meta property="og:url" content="${escapeAttr(canonical)}" />`,
   )
 
   const targetDir = path.join(distDir, page.slug)

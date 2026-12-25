@@ -121,6 +121,34 @@ export default function App() {
     }
   }, [pdf])
 
+  // Keyboard shortcuts while editing a PDF (ignored inside form inputs)
+  useEffect(() => {
+    if (!pdf) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        e.preventDefault()
+        setBoxes((prev) => (prev.length === 0 ? prev : prev.slice(0, -1)))
+        setSelectedId(null)
+        setResult(null)
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
+        e.preventDefault()
+        setBoxes((prev) => prev.filter((b) => b.id !== selectedId))
+        setSelectedId(null)
+        setResult(null)
+      } else if (e.key === 'ArrowLeft') {
+        setPageIndex((i) => Math.max(0, i - 1))
+      } else if (e.key === 'ArrowRight') {
+        setPageIndex((i) => Math.min(pdf.pageCount - 1, i + 1))
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [pdf, selectedId])
+
   const pageBoxes = useMemo(
     () => boxes.filter((b) => b.pageIndex === pageIndex),
     [boxes, pageIndex],

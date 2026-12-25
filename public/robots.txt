@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+# Update domain after connecting your custom domain
+# Sitemap: https://your-domain.com/sitemap.xml

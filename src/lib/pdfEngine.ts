@@ -1,0 +1,628 @@
+import * as pdfjsLib from 'pdfjs-dist'
+import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
+import type { TextItem } from 'pdfjs-dist/types/src/display/api'
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { PDFDocument } from 'pdf-lib'
+import type {
+  DetectionRuleState,
+  ExportOptions,
+  ExportProgress,
+  ExportResult,
+  PdfMetaSummary,
+  RedactionBox,
+  RedactionFill,
+  VerificationReport,
+} from '../types/pdf'
+import { buildOutputFileName, clamp, createId } from './format'
+import { findSensitiveMatches, maskPreview, rectsOverlap } from './pii'
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
+
+export interface LoadedPdf {
+  doc: PDFDocumentProxy
+  loadingTask: PDFDocumentLoadingTask
+  bytes: Uint8Array
+  pageCount: number
+  meta: PdfMetaSummary
+}
+
+export async function loadPdfFromBytes(rawBytes: Uint8Array): Promise<LoadedPdf> {
+  // Clone bytes because pdf.js transfers/detaches the ArrayBuffer sent to the worker
+  const savedCopy = rawBytes.slice()
+  const workerCopy = rawBytes.slice()
+
+  const loadingTask = pdfjsLib.getDocument({
+    data: workerCopy,
+  })
+  const doc = await loadingTask.promise
+
+  let meta: PdfMetaSummary = {
+    title: '',
+    author: '',
+    creator: '',
+    producer: '',
+    subject: '',
+    hasSensitiveMeta: false,
+  }
+
+  try {
+    const metadata = await doc.getMetadata()
+    const info = (metadata?.info ?? {}) as Record<string, unknown>
+    const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
+    meta = {
+      title: str(info.Title),
+      author: str(info.Author),
+      creator: str(info.Creator),
+      producer: str(info.Producer),
+      subject: str(info.Subject),
+      hasSensitiveMeta: Boolean(str(info.Author) || str(info.Title) || str(info.Subject) || str(info.Creator)),
+    }
+  } catch {
+    // Metadata reading is optional; ignore malformed metadata blocks
+  }
+
+  return {
+    doc,
+    loadingTask,
+    bytes: savedCopy,
+    pageCount: doc.numPages,
+    meta,
+  }
+}
+
+export async function renderPageToCanvas(
+  doc: PDFDocumentProxy,
+  pageIndex: number,
+  canvas: HTMLCanvasElement,
+  scale: number,
+): Promise<{ width: number; height: number }> {
+  const page = await doc.getPage(pageIndex + 1)
+  const viewport = page.getViewport({ scale })
+  canvas.width = Math.max(1, Math.round(viewport.width))
+  canvas.height = Math.max(1, Math.round(viewport.height))
+
+  const ctx = canvas.getContext('2d', { alpha: false })
+  if (!ctx) {
+    throw new Error('Could not acquire 2D canvas context.')
+  }
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+
+  await page.render({ canvas, viewport }).promise
+  return { width: canvas.width, height: canvas.height }
+}
+
+interface PositionedSpan {
+  str: string
+  start: number
+  end: number
+  x0: number
+  x1: number
+  top: number
+  bottom: number
+  fontFamily: string
+  isBold: boolean
+  fontSize: number
+}
+
+interface LineBucket {
+  baselineY: number
+  items: Array<{
+    str: string
+    x0: number
+    x1: number
+    top: number
+    bottom: number
+    fontFamily: string
+    isBold: boolean
+    fontSize: number
+  }>
+}
+
+let measureCanvasCtx: CanvasRenderingContext2D | null = null
+
+function getMeasureCtx(): CanvasRenderingContext2D | null {
+  if (typeof document === 'undefined') return null
+  if (!measureCanvasCtx) {
+    measureCanvasCtx = document.createElement('canvas').getContext('2d')
+  }
+  return measureCanvasCtx
+}
+
+function measureSubstringFraction(
+  str: string,
+  index: number,
+  fontSize: number,
+  fontFamily: string,
+  isBold: boolean,
+): number {
+  if (index <= 0) return 0
+  if (index >= str.length) return 1
+  const ctx = getMeasureCtx()
+  if (!ctx) return index / Math.max(1, str.length)
+  ctx.font = `${isBold ? '700' : '400'} ${Math.max(8, fontSize)}px ${fontFamily}`
+  const total = ctx.measureText(str).width
+  if (!total || !Number.isFinite(total)) return index / Math.max(1, str.length)
+  return clamp(ctx.measureText(str.slice(0, index)).width / total, 0, 1)
+}
+
+function resolveFontSpec(
+  rawFontName: string | undefined,
+  styles: Record<string, { fontFamily?: string }> | undefined,
+): { fontFamily: string; isBold: boolean } {
+  const familyHint = (rawFontName && styles?.[rawFontName]?.fontFamily) || rawFontName || 'sans-serif'
+  const lower = `${rawFontName ?? ''} ${familyHint}`.toLowerCase()
+  const isBold = /bold|black|heavy|semibold|demi/.test(lower)
+  let fontFamily = 'Helvetica, Arial, sans-serif'
+  if (/courier|mono|consolas|code/.test(lower)) {
+    fontFamily = 'ui-monospace, "Courier New", monospace'
+  } else if (/times|serif|georgia|palatino/.test(lower) && !/sans/.test(lower)) {
+    fontFamily = 'Georgia, "Times New Roman", serif'
+  }
+  return { fontFamily, isBold }
+}
+
+function isTextItem(item: unknown): item is TextItem {
+  return typeof item === 'object' && item !== null && 'str' in item && 'transform' in item
+}
+
+export async function detectSensitiveBoxesOnPage(
+  doc: PDFDocumentProxy,
+  pageIndex: number,
+  rules: DetectionRuleState,
+  keywords: string[],
+): Promise<RedactionBox[]> {
+  const page = await doc.getPage(pageIndex + 1)
+  const viewport = page.getViewport({ scale: 1 })
+  const textContent = await page.getTextContent()
+
+  const lines: LineBucket[] = []
+
+  const styles = (textContent.styles ?? {}) as Record<string, { fontFamily?: string }>
+
+  for (const rawItem of textContent.items) {
+    if (!isTextItem(rawItem) || !rawItem.str || !rawItem.str.trim()) continue
+
+    const tx = pdfjsLib.Util.transform(viewport.transform, rawItem.transform)
+    const fontHeight = Math.max(Math.hypot(tx[2], tx[3]), Math.abs(rawItem.height || 0), 8)
+    const x0 = tx[4]
+    const width = Math.max(Math.abs(rawItem.width || 0), fontHeight * 0.45 * rawItem.str.length)
+    const x1 = x0 + width
+    const baselineY = tx[5]
+    const top = baselineY - fontHeight * 0.92
+    const bottom = baselineY + fontHeight * 0.24
+    const { fontFamily, isBold } = resolveFontSpec(rawItem.fontName, styles)
+
+    const bucket = lines.find((line) => Math.abs(line.baselineY - baselineY) <= fontHeight * 0.45)
+    const entry = { str: rawItem.str, x0, x1, top, bottom, fontFamily, isBold, fontSize: fontHeight }
+    if (bucket) {
+      bucket.items.push(entry)
+    } else {
+      lines.push({ baselineY, items: [entry] })
+    }
+  }
+
+  const boxes: RedactionBox[] = []
+
+  for (const line of lines) {
+    line.items.sort((a, b) => a.x0 - b.x0)
+
+    let lineText = ''
+    const spans: PositionedSpan[] = []
+
+    for (let i = 0; i < line.items.length; i += 1) {
+      const item = line.items[i]
+      if (i > 0) {
+        const prev = line.items[i - 1]
+        const gap = item.x0 - prev.x1
+        const approxCharW = Math.max(2, (prev.x1 - prev.x0) / Math.max(1, prev.str.length))
+        if (gap > approxCharW * 0.45 && !lineText.endsWith(' ') && !item.str.startsWith(' ')) {
+          lineText += ' '
+        }
+      }
+      const start = lineText.length
+      lineText += item.str
+      const end = lineText.length
+      spans.push({
+        str: item.str,
+        start,
+        end,
+        x0: item.x0,
+        x1: item.x1,
+        top: item.top,
+        bottom: item.bottom,
+        fontFamily: item.fontFamily,
+        isBold: item.isBold,
+        fontSize: item.fontSize,
+      })
+    }
+
+    const matches = findSensitiveMatches(lineText, rules, keywords)
+    for (const match of matches) {
+      let minX = Infinity
+      let maxX = -Infinity
+      let minY = Infinity
+      let maxY = -Infinity
+
+      for (const span of spans) {
+        const overlapStart = Math.max(match.start, span.start)
+        const overlapEnd = Math.min(match.end, span.end)
+        if (overlapStart >= overlapEnd) continue
+
+        const fracStart = measureSubstringFraction(
+          span.str,
+          overlapStart - span.start,
+          span.fontSize,
+          span.fontFamily,
+          span.isBold,
+        )
+        const fracEnd = measureSubstringFraction(
+          span.str,
+          overlapEnd - span.start,
+          span.fontSize,
+          span.fontFamily,
+          span.isBold,
+        )
+        const segX0 = span.x0 + (span.x1 - span.x0) * fracStart
+        const segX1 = span.x0 + (span.x1 - span.x0) * fracEnd
+
+        minX = Math.min(minX, segX0)
+        maxX = Math.max(maxX, segX1)
+        minY = Math.min(minY, span.top)
+        maxY = Math.max(maxY, span.bottom)
+      }
+
+      if (!Number.isFinite(minX) || maxX <= minX || maxY <= minY) continue
+
+      // Generous horizontal padding so kerning differences never expose edge glyphs
+      const padX = 3.5
+      const padY = 1.8
+      const rect = {
+        x: clamp((minX - padX) / viewport.width, 0, 1),
+        y: clamp((minY - padY) / viewport.height, 0, 1),
+        width: clamp((maxX - minX + padX * 2) / viewport.width, 0.005, 1),
+        height: clamp((maxY - minY + padY * 2) / viewport.height, 0.005, 1),
+      }
+      if (rect.x + rect.width > 1) rect.width = 1 - rect.x
+      if (rect.y + rect.height > 1) rect.height = 1 - rect.y
+
+      if (!boxes.some((existing) => rectsOverlap(existing, rect))) {
+        boxes.push({
+          id: createId('auto'),
+          pageIndex,
+          category: match.category,
+          label: maskPreview(match.text),
+          ...rect,
+        })
+      }
+    }
+  }
+
+  return boxes
+}
+
+export async function detectSensitiveAcrossDocument(
+  doc: PDFDocumentProxy,
+  rules: DetectionRuleState,
+  keywords: string[],
+): Promise<RedactionBox[]> {
+  const all: RedactionBox[] = []
+  for (let i = 0; i < doc.numPages; i += 1) {
+    const pageBoxes = await detectSensitiveBoxesOnPage(doc, i, rules, keywords)
+    all.push(...pageBoxes)
+  }
+  return all
+}
+
+function applyGrayscale(ctx: CanvasRenderingContext2D, width: number, height: number): void {
+  const imageData = ctx.getImageData(0, 0, width, height)
+  const data = imageData.data
+  for (let i = 0; i < data.length; i += 4) {
+    // Rec. 709 luminance + mild contrast boost so scanned text stays crisp
+    const lum = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]
+    const crisp = lum > 225 ? 255 : lum < 30 ? 0 : lum
+    data[i] = crisp
+    data[i + 1] = crisp
+    data[i + 2] = crisp
+  }
+  ctx.putImageData(imageData, 0, 0)
+}
+
+function paintRedactions(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  boxes: RedactionBox[],
+  fill: RedactionFill,
+): void {
+  ctx.fillStyle = fill === 'white' ? '#ffffff' : '#0b0d12'
+  for (const box of boxes) {
+    const x = Math.floor(box.x * width)
+    const y = Math.floor(box.y * height)
+    const w = Math.ceil(box.width * width)
+    const h = Math.ceil(box.height * height)
+    ctx.fillRect(x, y, w, h)
+  }
+}
+
+async function canvasToJpegBytes(canvas: HTMLCanvasElement, quality: number): Promise<Uint8Array> {
+  return new Promise<Uint8Array>((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) {
+          reject(new Error('Failed to encode PDF page image.'))
+          return
+        }
+        blob
+          .arrayBuffer()
+          .then((buf) => resolve(new Uint8Array(buf)))
+          .catch(reject)
+      },
+      'image/jpeg',
+      clamp(quality, 0.12, 0.95),
+    )
+  })
+}
+
+interface RenderedPageFrame {
+  canvas: HTMLCanvasElement
+  pageWidthPt: number
+  pageHeightPt: number
+}
+
+async function assemblePdfFromFrames(
+  frames: RenderedPageFrame[],
+  quality: number,
+  stripMetadata: boolean,
+): Promise<Uint8Array> {
+  const outDoc = await PDFDocument.create()
+
+  if (stripMetadata) {
+    outDoc.setTitle('')
+    outDoc.setAuthor('')
+    outDoc.setSubject('')
+    outDoc.setKeywords([])
+    outDoc.setCreator('')
+    outDoc.setProducer('HushDoc')
+    const epoch = new Date(Date.UTC(2020, 0, 1))
+    outDoc.setCreationDate(epoch)
+    outDoc.setModificationDate(epoch)
+  }
+
+  for (const frame of frames) {
+    const jpgBytes = await canvasToJpegBytes(frame.canvas, quality)
+    const jpgImage = await outDoc.embedJpg(jpgBytes)
+    const page = outDoc.addPage([frame.pageWidthPt, frame.pageHeightPt])
+    page.drawImage(jpgImage, {
+      x: 0,
+      y: 0,
+      width: frame.pageWidthPt,
+      height: frame.pageHeightPt,
+    })
+  }
+
+  return outDoc.save({ useObjectStreams: true })
+}
+
+export async function buildRedactedAndCompressedPdf(
+  doc: PDFDocumentProxy,
+  originalName: string,
+  originalBytes: number,
+  boxes: RedactionBox[],
+  options: ExportOptions,
+  onProgress?: (progress: ExportProgress) => void,
+): Promise<ExportResult> {
+  const startedAt = performance.now()
+  const pageCount = doc.numPages
+  const targetBytes = options.targetKB ? Math.round(options.targetKB * 1024) : null
+
+  // Pick smart descending DPI scales — starts gentler when per-page budget is tight (saves RAM on iPhone XR)
+  const kbPerPage = options.targetKB ? options.targetKB / Math.max(1, pageCount) : Infinity
+  let scales: number[]
+  if (!targetBytes) {
+    scales = [options.maxScale ?? 2.0]
+  } else if (kbPerPage < 65) {
+    scales = [1.0, 0.82, 0.68, 0.56]
+  } else if (kbPerPage < 150) {
+    scales = [1.45, 1.15, 0.92, 0.72]
+  } else {
+    scales = [1.85, 1.45, 1.15, 0.9, 0.72]
+  }
+
+  const pageSizesPt: Array<{ width: number; height: number }> = []
+  for (let i = 0; i < pageCount; i += 1) {
+    const page = await doc.getPage(i + 1)
+    const vp = page.getViewport({ scale: 1 })
+    pageSizesPt.push({ width: vp.width, height: vp.height })
+  }
+
+  let bestBytes: Uint8Array | null = null
+  let bestQuality = 0.86
+  let bestScale = scales[0]
+  let smallestBytes: Uint8Array | null = null
+  let smallestQuality = 0.18
+  let smallestScale = scales[scales.length - 1]
+
+  for (let sIdx = 0; sIdx < scales.length; sIdx += 1) {
+    const scale = scales[sIdx]
+    const frames: RenderedPageFrame[] = []
+
+    for (let p = 0; p < pageCount; p += 1) {
+      onProgress?.({
+        stage: 'rendering',
+        current: p + 1,
+        total: pageCount,
+        message: targetBytes
+          ? `Flattening page ${p + 1}/${pageCount} at ${Math.round(scale * 72)} DPI...`
+          : `Flattening & redacting page ${p + 1}/${pageCount}...`,
+      })
+
+      const canvas = document.createElement('canvas')
+      await renderPageToCanvas(doc, p, canvas, scale)
+      const ctx = canvas.getContext('2d', { alpha: false })
+      if (!ctx) throw new Error('Could not acquire 2D canvas context.')
+
+      if (options.grayscale) {
+        applyGrayscale(ctx, canvas.width, canvas.height)
+      }
+
+      const pageBoxes = boxes.filter((b) => b.pageIndex === p)
+      if (pageBoxes.length > 0) {
+        paintRedactions(ctx, canvas.width, canvas.height, pageBoxes, options.fill)
+      }
+
+      frames.push({
+        canvas,
+        pageWidthPt: pageSizesPt[p].width,
+        pageHeightPt: pageSizesPt[p].height,
+      })
+    }
+
+    if (!targetBytes) {
+      onProgress?.({
+        stage: 'packaging',
+        current: pageCount,
+        total: pageCount,
+        message: 'Packaging clean PDF...',
+      })
+      bestBytes = await assemblePdfFromFrames(frames, 0.86, options.stripMetadata)
+      bestQuality = 0.86
+      bestScale = scale
+      releaseFrames(frames)
+      break
+    }
+
+    // Binary search highest JPEG quality that satisfies <= targetBytes
+    let low = 0.18
+    let high = 0.92
+    let foundAtScale: { bytes: Uint8Array; quality: number } | null = null
+
+    for (let iter = 0; iter < 6; iter += 1) {
+      const q = Number(((low + high) / 2).toFixed(3))
+      onProgress?.({
+        stage: 'compressing',
+        current: iter + 1,
+        total: 6,
+        message: `Tuning quality (${Math.round(q * 100)}%) to fit ${options.targetKB} KB...`,
+      })
+
+      const candidate = await assemblePdfFromFrames(frames, q, options.stripMetadata)
+
+      if (!smallestBytes || candidate.byteLength < smallestBytes.byteLength) {
+        smallestBytes = candidate
+        smallestQuality = q
+        smallestScale = scale
+      }
+
+      if (candidate.byteLength <= targetBytes) {
+        foundAtScale = { bytes: candidate, quality: q }
+        low = q
+      } else {
+        high = q
+      }
+
+      if (high - low < 0.04) break
+    }
+
+    // Free canvas backing stores immediately (important on 3 GB RAM devices like iPhone XR)
+    releaseFrames(frames)
+
+    if (foundAtScale) {
+      bestBytes = foundAtScale.bytes
+      bestQuality = foundAtScale.quality
+      bestScale = scale
+      break
+    }
+  }
+
+  const finalBytes = bestBytes ?? smallestBytes
+  if (!finalBytes) {
+    throw new Error('Could not generate output PDF.')
+  }
+
+  const outputBytes = finalBytes.byteLength
+  const targetMet = targetBytes ? outputBytes <= targetBytes : true
+  const savedPercent = originalBytes > 0 ? Math.round(((originalBytes - outputBytes) / originalBytes) * 100) : 0
+  const fileName = buildOutputFileName(originalName, boxes.length > 0, Boolean(targetBytes))
+
+  onProgress?.({
+    stage: 'done',
+    current: 1,
+    total: 1,
+    message: 'Done — zero bytes uploaded.',
+  })
+
+  // Copy into a plain ArrayBuffer-backed Uint8Array for strict BlobPart typing
+  const safeBytes = new Uint8Array(finalBytes.byteLength)
+  safeBytes.set(finalBytes)
+
+  return {
+    blob: new Blob([safeBytes], { type: 'application/pdf' }),
+    fileName,
+    originalBytes,
+    outputBytes,
+    savedPercent,
+    targetKB: options.targetKB,
+    targetMet,
+    qualityUsed: bestBytes ? bestQuality : smallestQuality,
+    scaleUsed: bestBytes ? bestScale : smallestScale,
+    pageCount,
+    redactionCount: boxes.length,
+    metadataStripped: options.stripMetadata,
+    elapsedMs: Math.round(performance.now() - startedAt),
+  }
+}
+
+function releaseFrames(frames: RenderedPageFrame[]): void {
+  for (const frame of frames) {
+    frame.canvas.width = 0
+    frame.canvas.height = 0
+  }
+}
+
+/**
+ * Re-opens the exported PDF bytes with pdf.js and confirms zero hidden
+ * selectable text remains and personal metadata fields were wiped.
+ */
+export async function verifyCleanPdfBlob(blob: Blob): Promise<VerificationReport> {
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  const loadingTask = pdfjsLib.getDocument({ data: bytes })
+  const doc = await loadingTask.promise
+
+  try {
+    let hiddenChars = 0
+    for (let i = 1; i <= doc.numPages; i += 1) {
+      const page = await doc.getPage(i)
+      const content = await page.getTextContent()
+      for (const item of content.items) {
+        if (isTextItem(item) && item.str) {
+          hiddenChars += item.str.replace(/\s+/g, '').length
+        }
+      }
+    }
+
+    const remainingMetaFields: string[] = []
+    try {
+      const metadata = await doc.getMetadata()
+      const info = (metadata?.info ?? {}) as Record<string, unknown>
+      for (const key of ['Title', 'Author', 'Subject', 'Creator', 'Keywords']) {
+        const val = info[key]
+        if (typeof val === 'string' && val.trim().length > 0) {
+          remainingMetaFields.push(key)
+        }
+      }
+    } catch {
+      // Ignore missing/empty metadata blocks
+    }
+
+    return {
+      hiddenChars,
+      remainingMetaFields,
+      pageCount: doc.numPages,
+      passed: hiddenChars === 0 && remainingMetaFields.length === 0,
+      checkedAt: Date.now(),
+    }
+  } finally {
+    await loadingTask.destroy().catch(() => {})
+  }
+}

@@ -6,6 +6,11 @@ export default defineConfig({
   base: process.env.VITE_BASE_PATH || '/',
   plugins: [react(), tailwindcss()],
   build: {
-    target: 'es2022',
+    target: 'es2020',
+    rolldownOptions: {
+      output: {
+        strictExecutionOrder: true,
+      },
+    },
   },
 })

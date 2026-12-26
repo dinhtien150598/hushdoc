@@ -1,7 +1,6 @@
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs'
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
 import type { TextItem } from 'pdfjs-dist/types/src/display/api'
-import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 import { PDFDocument } from 'pdf-lib'
 import type {
   DetectionRuleState,
@@ -16,7 +15,7 @@ import type {
 import { buildOutputFileName, clamp, createId } from './format'
 import { findSensitiveMatches, maskPreview, rectsOverlap } from './pii'
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
+pdfjsLib.GlobalWorkerOptions.workerSrc = `${import.meta.env.BASE_URL}pdf.worker.min.mjs?v=6.5.438-p1`
 
 export interface LoadedPdf {
   doc: PDFDocumentProxy

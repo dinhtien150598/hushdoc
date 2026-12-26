@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hushdoc-shell-v13'
+const CACHE_NAME = 'hushdoc-shell-v14'
 const SCOPE_PATH = new URL('./', self.registration.scope).pathname
 const CORE_ASSETS = [
   SCOPE_PATH,

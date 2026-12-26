@@ -17,8 +17,11 @@
 
 - **True Destructive Redaction:** Pages are flattened to fresh pixels after painting solid black/white bars so hidden text layers cannot be copied or searched.
 - **Built-in Output Verifier:** Automatically re-opens exported PDFs with `pdf.js` to prove `0 hidden text chars • 0 personal metadata fields`.
-- **Proportional PII Auto-Detect:** Detects emails, US/international/VN phone numbers, SSNs, card numbers, and custom keywords using `Canvas.measureText` width measurement.
+- **Proportional PII Auto-Detect:** Detects emails, US/international/VN phone numbers, SSNs, card numbers, and custom keywords across horizontal and rotated (`90°`/`270°`) pages using `Canvas.measureText` + embedded font metrics.
+- **Unicode / CJK / Embedded Fonts Offline:** Bundles local `pdf.js` CMaps and standard fonts and renders glyphs via pure-JS vector paths (`disableFontFace: true`) — verified on Vietnamese diacritics, CJK, scanned PDFs, rotated pages, and real **iOS 17.3.1** (iPhone XR).
+- **Pre-iOS-17.4 Safe:** Ships legacy `pdfjs-dist` + minimal main/worker polyfills (`Promise.withResolvers`, `AbortSignal.any`, `toSpliced`, `findLast`, `ArrayBuffer.prototype.transferToFixedLength`).
 - **Exact-KB Compression:** Presets (`Sharp`, `2 MB`, `1 MB`, `500 KB`, `250 KB`, `150 KB`) plus custom KB cap and optional Grayscale mode.
+- **Security Hardened:** Strict CSP (`default-src 'self'`, `object-src 'none'`, `form-action 'none'`), `50 MB` file cap, `100`-page cap, bounded regexes against ReDoS, and pre-configured Cloudflare Pages (`public/_headers`) + Vercel (`vercel.json`) HTTP security headers.
 - **Keyboard Shortcuts:** `Cmd/Ctrl + Z` undo, `Delete`/`Backspace` remove selected box, `←`/`→` switch pages.
 - **Offline PWA:** Caches the app shell and bundled `pdf.js` worker locally so it runs even in Airplane Mode.
 - **Demo PDF Generator:** One-click fake 2-page PDF so you can test everything safely.

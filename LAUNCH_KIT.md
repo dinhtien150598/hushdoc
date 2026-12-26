@@ -67,10 +67,11 @@ Everything below uses honest, zero-hype engineering language so technical commun
 > Wanted to share a small zero-backend utility I built for true PDF redaction + exact-KB compression: https://dinhtien150598.github.io/hushdoc/ (source: https://github.com/dinhtien150598/hushdoc).
 >
 > A few fun technical details:
-> - **Zero CDN calls:** bundled `pdfjs-dist` worker via Vite `?url` import so everything runs offline inside a tiny Service Worker.
-> - **Code-splitting:** dynamic imports keep the initial landing JS at ~84 kB gzip, loading `pdf.js` / `pdf-lib` only when a PDF opens.
-> - **Proportional glyph bounding boxes:** naive `charIndex / length` caused leading characters (`b`, `PR`) to leak on proportional Helvetica spans; fixed using offscreen `Canvas.measureText()` + font-weight detection + safety padding.
-> - **Static SEO pages without SSR:** a 60-line post-build script emits per-route `index.html` files with tailored `<title>`, `<meta>`, canonical tags, and JSON-LD `WebApplication` schema.
+> - **Zero CDN calls:** bundled legacy `pdfjs-dist` worker, CMaps, and standard fonts locally so everything runs offline inside a tiny Service Worker.
+> - **Code-splitting:** dynamic imports keep the initial landing JS at ~85 kB gzip, loading `pdf.js` / `pdf-lib` only when a PDF opens.
+> - **iOS 17.3.1 WebKit lessons:** `pdfjs-dist` v6 legacy still calls `ArrayBuffer.prototype.transferToFixedLength` inside its font compiler (added in Safari 17.4!), silently leaving fonts unloaded and text blank. Polyfilling `transferToFixedLength` + `Promise.withResolvers` + `AbortSignal.any` in both main and worker scopes, plus `disableFontFace: true` (pure-JS glyph path rendering), fixed embedded Vietnamese/CJK PDFs cleanly on a real iPhone XR.
+> - **Proportional glyph bounding boxes & rotation:** handles `0°`/`90°`/`270°` text axes, uses offscreen `Canvas.measureText()` with sanitized embedded font hints, and area-based dedupe so adjacent `email | +84 phone` matches never drop each other.
+> - **Static SEO pages without SSR:** a compact post-build script emits per-route `index.html` files with tailored `<title>`, `<meta>`, canonical tags, and JSON-LD `WebApplication` schema.
 >
 > Tradeoff: flattening destroys hidden text cleanly, but converts vector pages to raster images. Let me know if you spot any edge cases on complex PDFs or mobile browsers!
 

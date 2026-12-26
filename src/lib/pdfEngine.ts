@@ -13,7 +13,7 @@ import type {
   VerificationReport,
 } from '../types/pdf'
 import { buildOutputFileName, clamp, createId } from './format'
-import { findSensitiveMatches, maskPreview, rectsOverlap } from './pii'
+import { findSensitiveMatches, isDuplicateBox, maskPreview } from './pii'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = `${import.meta.env.BASE_URL}pdf.worker.min.mjs?v=6.5.438-p1`
 
@@ -231,9 +231,10 @@ export async function detectSensitiveBoxesOnPage(
     const endY = startY + uy * width
 
     const upLen = Math.hypot(tx[2], tx[3]) || 1
-    // Note: in viewport coords (y-down), PDF ascent points along -(tx[2], tx[3])
-    const ax = -(tx[2] / upLen)
-    const ay = -(tx[3] / upLen)
+    // pdfjsLib.Util.transform(viewport.transform, item.transform) already flips Y to viewport coords,
+    // so (tx[2], tx[3]) already points toward glyph ascenders (e.g. (0, -f) when rotation = 0).
+    const ax = tx[2] / upLen
+    const ay = tx[3] / upLen
     const cornersX = [
       startX + ax * fontHeight * 0.92,
       endX + ax * fontHeight * 0.92,
@@ -361,7 +362,7 @@ export async function detectSensitiveBoxesOnPage(
       if (rect.x + rect.width > 1) rect.width = 1 - rect.x
       if (rect.y + rect.height > 1) rect.height = 1 - rect.y
 
-      if (!boxes.some((existing) => rectsOverlap(existing, rect))) {
+      if (!boxes.some((existing) => isDuplicateBox(existing, rect))) {
         boxes.push({
           id: createId('auto'),
           pageIndex,

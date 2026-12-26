@@ -118,6 +118,15 @@ export function rectsOverlap(a: NormalizedRect, b: NormalizedRect, tolerance = 0
   )
 }
 
+/** True only when two boxes substantially overlap (prevents dropping adjacent email | phone items). */
+export function isDuplicateBox(a: NormalizedRect, b: NormalizedRect): boolean {
+  const ix = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x))
+  const iy = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y))
+  const inter = ix * iy
+  const minArea = Math.min(a.width * a.height, b.width * b.height)
+  return minArea > 0 && inter / minArea > 0.65
+}
+
 export function parseKeywords(raw: string): string[] {
   return raw
     .split(/[,;\n]+/)

@@ -28,7 +28,7 @@ import type {
 } from './types/pdf'
 import type { LoadedPdf } from './lib/pdfEngine'
 import { createId, formatBytes } from './lib/format'
-import { parseKeywords, rectsOverlap } from './lib/pii'
+import { isDuplicateBox, parseKeywords } from './lib/pii'
 import { getRouteConfig, withBase, type RoutePath } from './lib/routes'
 import { DropZone } from './components/DropZone'
 import { PageCanvas } from './components/PageCanvas'
@@ -244,7 +244,7 @@ export default function App() {
         let added = 0
         for (const candidate of detected) {
           const dup = next.some(
-            (existing) => existing.pageIndex === candidate.pageIndex && rectsOverlap(existing, candidate),
+            (existing) => existing.pageIndex === candidate.pageIndex && isDuplicateBox(existing, candidate),
           )
           if (!dup) {
             next.push(candidate)

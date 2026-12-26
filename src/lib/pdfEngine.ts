@@ -35,7 +35,8 @@ export async function loadPdfFromBytes(rawBytes: Uint8Array): Promise<LoadedPdf>
     cMapUrl: `${import.meta.env.BASE_URL}pdfjs/cmaps/`,
     cMapPacked: true,
     standardFontDataUrl: `${import.meta.env.BASE_URL}pdfjs/standard_fonts/`,
-    // Keep external font/JS execution locked down on untrusted PDFs
+    // Render glyphs via built-in JS path commands so iOS WKWebView/CoreText never drops embedded fonts
+    disableFontFace: true,
     useSystemFonts: false,
   })
   let doc: PDFDocumentProxy

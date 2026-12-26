@@ -32,6 +32,7 @@ import { isDuplicateBox, parseKeywords } from './lib/pii'
 import { getRouteConfig, withBase, type RoutePath } from './lib/routes'
 import { DropZone } from './components/DropZone'
 import { PageCanvas } from './components/PageCanvas'
+import { DebugOverlay } from './components/DebugOverlay'
 
 const TARGET_PRESETS: Array<{ label: string; kb: number | null; hint: string }> = [
   { label: 'Sharp', kb: null, hint: 'No limit' },
@@ -862,6 +863,7 @@ export default function App() {
           </span>
         </div>
       </footer>
+      <DebugOverlay />
     </div>
   )
 }

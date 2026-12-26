@@ -17,6 +17,14 @@ import { findSensitiveMatches, isDuplicateBox, maskPreview } from './pii'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = `${import.meta.env.BASE_URL}pdf.worker.min.mjs?v=6.5.438-p1`
 
+const DEBUG_ENABLED =
+  typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('debug') === '1'
+
+function dbg(message: string): void {
+  if (!DEBUG_ENABLED || typeof window === 'undefined') return
+  window.dispatchEvent(new CustomEvent('hushdoc-debug', { detail: message }))
+}
+
 export interface LoadedPdf {
   doc: PDFDocumentProxy
   loadingTask: PDFDocumentLoadingTask
@@ -38,6 +46,7 @@ export async function loadPdfFromBytes(rawBytes: Uint8Array): Promise<LoadedPdf>
     // Render glyphs via built-in JS path commands so iOS WKWebView/CoreText never drops embedded fonts
     disableFontFace: true,
     useSystemFonts: false,
+    verbosity: DEBUG_ENABLED ? pdfjsLib.VerbosityLevel.INFOS : pdfjsLib.VerbosityLevel.ERRORS,
   })
   let doc: PDFDocumentProxy
   try {
@@ -112,6 +121,18 @@ export async function renderPageToCanvas(
   ctx.fillRect(0, 0, canvas.width, canvas.height)
 
   await page.render({ canvas, viewport }).promise
+  if (DEBUG_ENABLED) {
+    try {
+      const tc = await page.getTextContent()
+      const styleFamilies = Object.values((tc.styles ?? {}) as Record<string, { fontFamily?: string }>)
+        .map((s) => s.fontFamily || '?')
+        .slice(0, 6)
+        .join(',')
+      dbg(`p${pageIndex + 1} ${canvas.width}x${canvas.height} items=${tc.items.length} fonts=[${styleFamilies}] rot=${page.rotate}`)
+    } catch (err) {
+      dbg(`p${pageIndex + 1} textErr=${String(err)}`)
+    }
+  }
   return { width: canvas.width, height: canvas.height }
 }
 

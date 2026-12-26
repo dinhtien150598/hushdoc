@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-export function isDebugMode(): boolean {
+function isDebugMode(): boolean {
   if (typeof window === 'undefined') return false
   return new URLSearchParams(window.location.search).get('debug') === '1'
 }

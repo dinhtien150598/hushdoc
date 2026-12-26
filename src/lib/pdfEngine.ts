@@ -17,8 +17,9 @@ import { findSensitiveMatches, isDuplicateBox, maskPreview } from './pii'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = `${import.meta.env.BASE_URL}pdf.worker.min.mjs?v=6.5.438-p1`
 
-const DEBUG_ENABLED =
-  typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('debug') === '1'
+const DEBUG_PARAMS =
+  typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams()
+const DEBUG_ENABLED = DEBUG_PARAMS.get('debug') === '1'
 
 function dbg(message: string): void {
   if (!DEBUG_ENABLED || typeof window === 'undefined') return
@@ -38,16 +39,26 @@ export async function loadPdfFromBytes(rawBytes: Uint8Array): Promise<LoadedPdf>
   const savedCopy = rawBytes.slice()
   const workerCopy = rawBytes.slice()
 
+  const useDisableFontFace = DEBUG_PARAMS.get('ff') === '1' ? false : true
+  const useSysFonts = DEBUG_PARAMS.get('sys') === '1' ? true : false
+  const useOffscreen = DEBUG_PARAMS.get('osc') === '0' ? false : undefined
+
   const loadingTask = pdfjsLib.getDocument({
     data: workerCopy,
     cMapUrl: `${import.meta.env.BASE_URL}pdfjs/cmaps/`,
     cMapPacked: true,
     standardFontDataUrl: `${import.meta.env.BASE_URL}pdfjs/standard_fonts/`,
     // Render glyphs via built-in JS path commands so iOS WKWebView/CoreText never drops embedded fonts
-    disableFontFace: true,
-    useSystemFonts: false,
+    disableFontFace: useDisableFontFace,
+    useSystemFonts: useSysFonts,
+    ...(useOffscreen === false
+      ? { isOffscreenCanvasSupported: false, isImageDecoderSupported: false, enableHWA: false }
+      : {}),
     verbosity: DEBUG_ENABLED ? pdfjsLib.VerbosityLevel.INFOS : pdfjsLib.VerbosityLevel.ERRORS,
   })
+  if (DEBUG_ENABLED) {
+    dbg(`opts ff=${!useDisableFontFace ? 'on' : 'off'} sys=${useSysFonts} osc=${useOffscreen !== false}`)
+  }
   let doc: PDFDocumentProxy
   try {
     doc = await loadingTask.promise
@@ -113,7 +124,7 @@ export async function renderPageToCanvas(
   canvas.width = Math.max(1, Math.round(viewport.width))
   canvas.height = Math.max(1, Math.round(viewport.height))
 
-  const ctx = canvas.getContext('2d', { alpha: false })
+  const ctx = canvas.getContext('2d', DEBUG_PARAMS.get('alpha') === '1' ? undefined : { alpha: false })
   if (!ctx) {
     throw new Error('Could not acquire 2D canvas context.')
   }
@@ -124,13 +135,42 @@ export async function renderPageToCanvas(
   if (DEBUG_ENABLED) {
     try {
       const tc = await page.getTextContent()
-      const styleFamilies = Object.values((tc.styles ?? {}) as Record<string, { fontFamily?: string }>)
-        .map((s) => s.fontFamily || '?')
-        .slice(0, 6)
-        .join(',')
-      dbg(`p${pageIndex + 1} ${canvas.width}x${canvas.height} items=${tc.items.length} fonts=[${styleFamilies}] rot=${page.rotate}`)
+      const ops = await page.getOperatorList()
+      const counts: Record<string, number> = {}
+      const opNames: Record<number, string> = {
+        [pdfjsLib.OPS.beginText]: 'BT',
+        [pdfjsLib.OPS.setFont]: 'Tf',
+        [pdfjsLib.OPS.showText]: 'Tj',
+        [pdfjsLib.OPS.showSpacedText]: 'TJ',
+        [pdfjsLib.OPS.paintImageXObject]: 'Img',
+        [pdfjsLib.OPS.paintFormXObjectBegin]: 'Form',
+        [pdfjsLib.OPS.beginGroup]: 'Grp',
+      }
+      for (const fn of ops.fnArray) {
+        const label = opNames[fn]
+        if (label) counts[label] = (counts[label] || 0) + 1
+      }
+      const fontKeys = Object.keys((tc.styles ?? {}) as Record<string, unknown>).slice(0, 4)
+      const fontStats = fontKeys.map((k) => {
+        try {
+          const fo = page.commonObjs.get(k) as {
+            missingFile?: boolean
+            disableFontFace?: boolean
+            isType3Font?: boolean
+            mimetype?: string
+            data?: { length?: number }
+            black?: boolean
+          } | null
+          return `${k}:miss=${Boolean(fo?.missingFile)},df=${Boolean(fo?.disableFontFace)},t3=${Boolean(fo?.isType3Font)},len=${fo?.data?.length ?? 0}`
+        } catch {
+          return `${k}:unloaded`
+        }
+      })
+      const annots = await page.getAnnotations().catch(() => [])
+      dbg(`p${pageIndex + 1} ${canvas.width}x${canvas.height} items=${tc.items.length} ann=${annots.length} ops=${JSON.stringify(counts)}`)
+      dbg(`fonts ${fontStats.join(' | ')}`)
     } catch (err) {
-      dbg(`p${pageIndex + 1} textErr=${String(err)}`)
+      dbg(`p${pageIndex + 1} dbgErr=${String(err)}`)
     }
   }
   return { width: canvas.width, height: canvas.height }

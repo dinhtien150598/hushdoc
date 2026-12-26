@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hushdoc-shell-v12'
+const CACHE_NAME = 'hushdoc-shell-v13'
 const SCOPE_PATH = new URL('./', self.registration.scope).pathname
 const CORE_ASSETS = [
   SCOPE_PATH,
@@ -8,7 +8,7 @@ const CORE_ASSETS = [
   `${SCOPE_PATH}icon-192.png`,
   `${SCOPE_PATH}icon-512.png`,
   `${SCOPE_PATH}manifest.webmanifest`,
-  `${SCOPE_PATH}pdf.worker.min.mjs?v=6.5.438-p1`,
+  `${SCOPE_PATH}pdf.worker.min.mjs?v=6.5.438-p2`,
   `${SCOPE_PATH}redact-pdf-no-upload/`,
   `${SCOPE_PATH}compress-pdf-under-500kb/`,
   `${SCOPE_PATH}strip-pdf-metadata/`,

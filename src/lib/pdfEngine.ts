@@ -15,7 +15,7 @@ import type {
 import { buildOutputFileName, clamp, createId } from './format'
 import { findSensitiveMatches, isDuplicateBox, maskPreview } from './pii'
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = `${import.meta.env.BASE_URL}pdf.worker.min.mjs?v=6.5.438-p1`
+pdfjsLib.GlobalWorkerOptions.workerSrc = `${import.meta.env.BASE_URL}pdf.worker.min.mjs?v=6.5.438-p2`
 
 const DEBUG_PARAMS =
   typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams()

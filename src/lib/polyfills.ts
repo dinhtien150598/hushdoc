@@ -85,3 +85,19 @@ if (typeof Array.prototype.findLast !== 'function') {
     },
   })
 }
+
+const abProto = ArrayBuffer.prototype as ArrayBuffer & {
+  transferToFixedLength?: (newByteLength?: number) => ArrayBuffer
+}
+if (typeof abProto.transferToFixedLength !== 'function') {
+  Object.defineProperty(ArrayBuffer.prototype, 'transferToFixedLength', {
+    configurable: true,
+    writable: true,
+    value: function transferToFixedLength(this: ArrayBuffer, newByteLength?: number): ArrayBuffer {
+      const len = newByteLength === undefined ? this.byteLength : Math.max(0, Number(newByteLength) || 0)
+      const out = new ArrayBuffer(len)
+      new Uint8Array(out).set(new Uint8Array(this, 0, Math.min(this.byteLength, len)))
+      return out
+    },
+  })
+}

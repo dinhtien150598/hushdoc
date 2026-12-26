@@ -62,6 +62,19 @@ if (typeof Array.prototype.findLast !== 'function') {
     },
   });
 }
+if (typeof ArrayBuffer !== 'undefined' && typeof ArrayBuffer.prototype.transferToFixedLength !== 'function') {
+  Object.defineProperty(ArrayBuffer.prototype, 'transferToFixedLength', {
+    configurable: true,
+    writable: true,
+    value: function transferToFixedLength(newByteLength) {
+      var len = newByteLength === undefined ? this.byteLength : Number(newByteLength);
+      if (!Number.isFinite(len) || len < 0) len = 0;
+      var out = new ArrayBuffer(len);
+      new Uint8Array(out).set(new Uint8Array(this, 0, Math.min(this.byteLength, len)));
+      return out;
+    },
+  });
+}
 `
 
 const workerBody = fs.readFileSync(srcWorker, 'utf8')

@@ -183,7 +183,7 @@ export function PageCanvas({
                     onDeleteBox(box.id)
                   }}
                   title="Remove redaction"
-                  className={`absolute -right-2.5 -top-2.5 flex h-5 w-5 items-center justify-center rounded-full bg-red-600 text-white shadow transition ${
+                  className={`absolute -right-3 -top-3 flex h-6 w-6 items-center justify-center rounded-full bg-red-600 text-white shadow transition sm:-right-2.5 sm:-top-2.5 sm:h-5 sm:w-5 ${
                     isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                   }`}
                 >

@@ -8,11 +8,9 @@ Everything below uses honest, zero-hype engineering language so technical commun
 
 ---
 
-## 1. Google Search Console (4 steps — ~3 minutes)
-1. Open [Google Search Console](https://search.google.com/search-console) → **Add property** → **URL prefix**: `https://dinhtien150598.github.io/hushdoc/`
-2. Choose **HTML tag** verification and copy the `content="..."` value.
-3. Add `<meta name="google-site-verification" content="YOUR_CODE" />` inside `index.html`, commit & push (GitHub Actions deploys automatically in ~35s), then click **Verify**.
-4. Go to **Sitemaps** → submit `sitemap.xml`.
+## 1. Google Search Console (Done — `googled18812e92881653f.html`)
+- Property verified: `https://dinhtien150598.github.io/hushdoc/` (keep `public/googled18812e92881653f.html` in the repo).
+- Sitemap submitted: `https://dinhtien150598.github.io/hushdoc/sitemap.xml` (4 URLs).
 
 ---
 
@@ -70,7 +68,7 @@ Everything below uses honest, zero-hype engineering language so technical commun
 >
 > A few fun technical details:
 > - **Zero CDN calls:** bundled `pdfjs-dist` worker via Vite `?url` import so everything runs offline inside a tiny Service Worker.
-> - **Code-splitting:** dynamic imports keep the initial landing JS at ~83 kB gzip, loading `pdf.js` / `pdf-lib` only when a PDF opens.
+> - **Code-splitting:** dynamic imports keep the initial landing JS at ~84 kB gzip, loading `pdf.js` / `pdf-lib` only when a PDF opens.
 > - **Proportional glyph bounding boxes:** naive `charIndex / length` caused leading characters (`b`, `PR`) to leak on proportional Helvetica spans; fixed using offscreen `Canvas.measureText()` + font-weight detection + safety padding.
 > - **Static SEO pages without SSR:** a 60-line post-build script emits per-route `index.html` files with tailored `<title>`, `<meta>`, canonical tags, and JSON-LD `WebApplication` schema.
 >

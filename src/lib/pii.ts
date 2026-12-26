@@ -30,7 +30,7 @@ const REGEX_PATTERNS: Array<{
   },
   {
     category: 'phone',
-    regex: /(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?|\d{2,4}[\s.-])\d{3,4}[\s.-]?\d{3,4}\b/g,
+    regex: /(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?|\d{2,4}[\s.-])\d{3,4}[\s.-]?\d{3,4}\b|\b0[35789]\d{8}\b/g,
     validator: (raw) => {
       const digits = raw.replace(/\D/g, '')
       return digits.length >= 9 && digits.length <= 15

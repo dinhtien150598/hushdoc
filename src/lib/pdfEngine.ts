@@ -38,7 +38,20 @@ export async function loadPdfFromBytes(rawBytes: Uint8Array): Promise<LoadedPdf>
     // Keep external font/JS execution locked down on untrusted PDFs
     useSystemFonts: false,
   })
-  const doc = await loadingTask.promise
+  let doc: PDFDocumentProxy
+  try {
+    doc = await loadingTask.promise
+  } catch (err) {
+    await loadingTask.destroy().catch(() => {})
+    const errName = err && typeof err === 'object' && 'name' in err ? String((err as { name: unknown }).name) : ''
+    if (errName === 'PasswordException') {
+      throw new Error('This PDF is password-protected. Please unlock it before opening in HushDoc.')
+    }
+    if (errName === 'InvalidPDFException') {
+      throw new Error('This PDF appears corrupted or unreadable. Please try exporting a fresh copy.')
+    }
+    throw err
+  }
 
   if (doc.numPages > 100) {
     await loadingTask.destroy().catch(() => {})
@@ -105,23 +118,34 @@ interface PositionedSpan {
   str: string
   start: number
   end: number
-  x0: number
-  x1: number
+  startX: number
+  startY: number
+  endX: number
+  endY: number
+  left: number
+  right: number
   top: number
   bottom: number
+  vertical: boolean
   fontFamily: string
   isBold: boolean
   fontSize: number
 }
 
 interface LineBucket {
-  baselineY: number
+  axisKey: number
+  vertical: boolean
   items: Array<{
     str: string
-    x0: number
-    x1: number
+    startX: number
+    startY: number
+    endX: number
+    endY: number
+    left: number
+    right: number
     top: number
     bottom: number
+    vertical: boolean
     fontFamily: string
     isBold: boolean
     fontSize: number
@@ -162,13 +186,14 @@ function resolveFontSpec(
   const familyHint = (rawFontName && styles?.[rawFontName]?.fontFamily) || rawFontName || 'sans-serif'
   const lower = `${rawFontName ?? ''} ${familyHint}`.toLowerCase()
   const isBold = /bold|black|heavy|semibold|demi/.test(lower)
-  let fontFamily = 'Helvetica, Arial, sans-serif'
+  let fallback = 'Helvetica, Arial, sans-serif'
   if (/courier|mono|consolas|code/.test(lower)) {
-    fontFamily = 'ui-monospace, "Courier New", monospace'
+    fallback = 'ui-monospace, "Courier New", monospace'
   } else if (/times|serif|georgia|palatino/.test(lower) && !/sans/.test(lower)) {
-    fontFamily = 'Georgia, "Times New Roman", serif'
+    fallback = '"Times New Roman", Times, Georgia, serif'
   }
-  return { fontFamily, isBold }
+  const safeLoadedFont = rawFontName && /^[a-zA-Z0-9_-]+$/.test(rawFontName) ? `"${rawFontName}", ` : ''
+  return { fontFamily: `${safeLoadedFont}${fallback}`, isBold }
 }
 
 function isTextItem(item: unknown): item is TextItem {
@@ -193,28 +218,55 @@ export async function detectSensitiveBoxesOnPage(
     if (!isTextItem(rawItem) || !rawItem.str || !rawItem.str.trim()) continue
 
     const tx = pdfjsLib.Util.transform(viewport.transform, rawItem.transform)
+    const dirLen = Math.hypot(tx[0], tx[1]) || 1
+    const ux = tx[0] / dirLen
+    const uy = tx[1] / dirLen
     const fontHeight = Math.max(Math.hypot(tx[2], tx[3]), Math.abs(rawItem.height || 0), 8)
-    const x0 = tx[4]
     const width = Math.max(Math.abs(rawItem.width || 0), fontHeight * 0.45 * rawItem.str.length)
-    const x1 = x0 + width
-    const baselineY = tx[5]
-    const top = baselineY - fontHeight * 0.92
-    const bottom = baselineY + fontHeight * 0.24
-    const { fontFamily, isBold } = resolveFontSpec(rawItem.fontName, styles)
+    const vertical = Math.abs(uy) > Math.abs(ux)
 
-    const bucket = lines.find((line) => Math.abs(line.baselineY - baselineY) <= fontHeight * 0.45)
-    const entry = { str: rawItem.str, x0, x1, top, bottom, fontFamily, isBold, fontSize: fontHeight }
+    const startX = tx[4]
+    const startY = tx[5]
+    const endX = startX + ux * width
+    const endY = startY + uy * width
+
+    const upLen = Math.hypot(tx[2], tx[3]) || 1
+    // Note: in viewport coords (y-down), PDF ascent points along -(tx[2], tx[3])
+    const ax = -(tx[2] / upLen)
+    const ay = -(tx[3] / upLen)
+    const cornersX = [
+      startX + ax * fontHeight * 0.92,
+      endX + ax * fontHeight * 0.92,
+      startX - ax * fontHeight * 0.24,
+      endX - ax * fontHeight * 0.24,
+    ]
+    const cornersY = [
+      startY + ay * fontHeight * 0.92,
+      endY + ay * fontHeight * 0.92,
+      startY - ay * fontHeight * 0.24,
+      endY - ay * fontHeight * 0.24,
+    ]
+    const left = Math.min(...cornersX)
+    const right = Math.max(...cornersX)
+    const top = Math.min(...cornersY)
+    const bottom = Math.max(...cornersY)
+
+    const { fontFamily, isBold } = resolveFontSpec(rawItem.fontName, styles)
+    const axisKey = vertical ? startX : startY
+
+    const bucket = lines.find((line) => line.vertical === vertical && Math.abs(line.axisKey - axisKey) <= fontHeight * 0.45)
+    const entry = { str: rawItem.str, startX, startY, endX, endY, left, right, top, bottom, vertical, fontFamily, isBold, fontSize: fontHeight }
     if (bucket) {
       bucket.items.push(entry)
     } else {
-      lines.push({ baselineY, items: [entry] })
+      lines.push({ axisKey, vertical, items: [entry] })
     }
   }
 
   const boxes: RedactionBox[] = []
 
   for (const line of lines) {
-    line.items.sort((a, b) => a.x0 - b.x0)
+    line.items.sort((a, b) => (line.vertical ? a.startY - b.startY : a.startX - b.startX))
 
     let lineText = ''
     const spans: PositionedSpan[] = []
@@ -223,9 +275,10 @@ export async function detectSensitiveBoxesOnPage(
       const item = line.items[i]
       if (i > 0) {
         const prev = line.items[i - 1]
-        const gap = item.x0 - prev.x1
-        const approxCharW = Math.max(2, (prev.x1 - prev.x0) / Math.max(1, prev.str.length))
-        if (gap > approxCharW * 0.45 && !lineText.endsWith(' ') && !item.str.startsWith(' ')) {
+        const gap = line.vertical ? item.startY - prev.endY : item.startX - prev.endX
+        const prevSpanLen = line.vertical ? Math.abs(prev.endY - prev.startY) : Math.abs(prev.endX - prev.startX)
+        const approxCharW = Math.max(2, prevSpanLen / Math.max(1, prev.str.length))
+        if (Math.abs(gap) > approxCharW * 0.45 && !lineText.endsWith(' ') && !item.str.startsWith(' ')) {
           lineText += ' '
         }
       }
@@ -236,10 +289,15 @@ export async function detectSensitiveBoxesOnPage(
         str: item.str,
         start,
         end,
-        x0: item.x0,
-        x1: item.x1,
+        startX: item.startX,
+        startY: item.startY,
+        endX: item.endX,
+        endY: item.endY,
+        left: item.left,
+        right: item.right,
         top: item.top,
         bottom: item.bottom,
+        vertical: item.vertical,
         fontFamily: item.fontFamily,
         isBold: item.isBold,
         fontSize: item.fontSize,
@@ -272,20 +330,28 @@ export async function detectSensitiveBoxesOnPage(
           span.fontFamily,
           span.isBold,
         )
-        const segX0 = span.x0 + (span.x1 - span.x0) * fracStart
-        const segX1 = span.x0 + (span.x1 - span.x0) * fracEnd
 
-        minX = Math.min(minX, segX0)
-        maxX = Math.max(maxX, segX1)
-        minY = Math.min(minY, span.top)
-        maxY = Math.max(maxY, span.bottom)
+        if (span.vertical) {
+          const segY0 = span.startY + (span.endY - span.startY) * fracStart
+          const segY1 = span.startY + (span.endY - span.startY) * fracEnd
+          minX = Math.min(minX, span.left)
+          maxX = Math.max(maxX, span.right)
+          minY = Math.min(minY, segY0, segY1)
+          maxY = Math.max(maxY, segY0, segY1)
+        } else {
+          const segX0 = span.startX + (span.endX - span.startX) * fracStart
+          const segX1 = span.startX + (span.endX - span.startX) * fracEnd
+          minX = Math.min(minX, segX0, segX1)
+          maxX = Math.max(maxX, segX0, segX1)
+          minY = Math.min(minY, span.top)
+          maxY = Math.max(maxY, span.bottom)
+        }
       }
 
       if (!Number.isFinite(minX) || maxX <= minX || maxY <= minY) continue
 
-      // Generous horizontal padding so kerning differences never expose edge glyphs
-      const padX = 3.5
-      const padY = 1.8
+      const padX = line.vertical ? 1.8 : 4.0
+      const padY = line.vertical ? 4.0 : 1.8
       const rect = {
         x: clamp((minX - padX) / viewport.width, 0, 1),
         y: clamp((minY - padY) / viewport.height, 0, 1),
@@ -601,7 +667,20 @@ export async function verifyCleanPdfBlob(blob: Blob): Promise<VerificationReport
     cMapPacked: true,
     standardFontDataUrl: `${import.meta.env.BASE_URL}pdfjs/standard_fonts/`,
   })
-  const doc = await loadingTask.promise
+  let doc: PDFDocumentProxy
+  try {
+    doc = await loadingTask.promise
+  } catch (err) {
+    await loadingTask.destroy().catch(() => {})
+    const errName = err && typeof err === 'object' && 'name' in err ? String((err as { name: unknown }).name) : ''
+    if (errName === 'PasswordException') {
+      throw new Error('This PDF is password-protected. Please unlock it before opening in HushDoc.')
+    }
+    if (errName === 'InvalidPDFException') {
+      throw new Error('This PDF appears corrupted or unreadable. Please try exporting a fresh copy.')
+    }
+    throw err
+  }
 
   try {
     let hiddenChars = 0

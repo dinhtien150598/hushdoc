@@ -11,6 +11,7 @@ node_modules
 dist
 dist-ssr
 public/pdf.worker.min.mjs
+public/pdfjs
 *.local
 
 # Editor directories and files

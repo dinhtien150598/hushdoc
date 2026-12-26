@@ -32,7 +32,10 @@ export async function loadPdfFromBytes(rawBytes: Uint8Array): Promise<LoadedPdf>
 
   const loadingTask = pdfjsLib.getDocument({
     data: workerCopy,
-    // Keep font/JS execution locked down on untrusted PDFs
+    cMapUrl: `${import.meta.env.BASE_URL}pdfjs/cmaps/`,
+    cMapPacked: true,
+    standardFontDataUrl: `${import.meta.env.BASE_URL}pdfjs/standard_fonts/`,
+    // Keep external font/JS execution locked down on untrusted PDFs
     useSystemFonts: false,
   })
   const doc = await loadingTask.promise
@@ -592,7 +595,12 @@ function releaseFrames(frames: RenderedPageFrame[]): void {
  */
 export async function verifyCleanPdfBlob(blob: Blob): Promise<VerificationReport> {
   const bytes = new Uint8Array(await blob.arrayBuffer())
-  const loadingTask = pdfjsLib.getDocument({ data: bytes })
+  const loadingTask = pdfjsLib.getDocument({
+    data: bytes,
+    cMapUrl: `${import.meta.env.BASE_URL}pdfjs/cmaps/`,
+    cMapPacked: true,
+    standardFontDataUrl: `${import.meta.env.BASE_URL}pdfjs/standard_fonts/`,
+  })
   const doc = await loadingTask.promise
 
   try {

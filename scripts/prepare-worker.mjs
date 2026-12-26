@@ -66,4 +66,13 @@ if (typeof Array.prototype.findLast !== 'function') {
 
 const workerBody = fs.readFileSync(srcWorker, 'utf8')
 fs.writeFileSync(outWorker, workerPolyfillHeader + workerBody, 'utf8')
-console.log(`Prepared polyfilled pdf.worker.min.mjs (${Math.round((workerPolyfillHeader.length + workerBody.length) / 1024)} KB).`)
+
+// Copy local CMaps + standard fonts so Unicode/Vietnamese/CJK PDFs render offline with zero CDN calls
+const copyDir = (src, dest) => {
+  fs.rmSync(dest, { recursive: true, force: true })
+  fs.cpSync(src, dest, { recursive: true })
+}
+copyDir(path.join(root, 'node_modules/pdfjs-dist/cmaps'), path.join(root, 'public/pdfjs/cmaps'))
+copyDir(path.join(root, 'node_modules/pdfjs-dist/standard_fonts'), path.join(root, 'public/pdfjs/standard_fonts'))
+
+console.log(`Prepared polyfilled pdf.worker.min.mjs (${Math.round((workerPolyfillHeader.length + workerBody.length) / 1024)} KB) + local cmaps & standard_fonts.`)
